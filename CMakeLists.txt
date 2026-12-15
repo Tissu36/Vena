@@ -3,11 +3,17 @@ cmake_minimum_required(VERSION 3.24)
 project(XYRONITE
     VERSION 0.1.0
     DESCRIPTION "XYRONITE Windows cosmetic companion launcher"
-    LANGUAGES CXX
+    LANGUAGES CXX RC
 )
 
 add_executable(XYRONITE WIN32
     src/main.cpp
+    src/app.rc
+)
+
+set_target_properties(XYRONITE PROPERTIES
+    OUTPUT_NAME "XYRONITE"
+    VERSION ${PROJECT_VERSION}
 )
 
 target_compile_features(XYRONITE PRIVATE cxx_std_20)

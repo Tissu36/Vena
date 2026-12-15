@@ -1,53 +1,45 @@
 # XYRONITE
 
-A Windows desktop companion for browsing Fortnite cosmetics, assembling outfit previews, and managing local presets.
+XYRONITE is a Windows desktop companion for browsing a local cosmetic catalogue, assembling a local outfit preview, and saving/loading named outfit presets.
 
-> The GitHub repository remains **Vena**; the application and internal project name are **XYRONITE**.
+> The repository is named **Vena**. The application identity is **XYRONITE**.
 
-## Project status
+## Current implementation
 
-This repository is the clean starting point for XYRONITE. The current foundation is intentionally limited to launcher-side features that can be implemented and verified independently of Fortnite's live services.
+- Native Windows desktop application (C++20 / Win32).
+- Searchable demo cosmetic library.
+- Outfit slots: Outfit, Back Bling, Pickaxe, and Emote.
+- One selected item per category in the local outfit preview.
+- Save and load named presets under `%LOCALAPPDATA%\\XYRONITE\\presets.txt`.
+- Saving an existing preset name replaces that preset.
+- Windows x64 Release build through GitHub Actions, with an executable smoke check and downloadable build artifact.
 
-## Planned components
-
-- **Launcher UI** — native Windows desktop shell.
-- **Cosmetic catalogue** — searchable catalogue backed by versioned data.
-- **Locker and preview** — browse cosmetics and assemble an outfit preview.
-- **Preset manager** — save, load, rename, and delete local outfit presets.
-- **Update service** — check signed release metadata and install published launcher updates.
-- **Game launch** — launch the locally installed Fortnite client through its normal installed entry point.
-
-## Important integration boundary
-
-The launcher can display cosmetics and manage local outfit presets. A local client cannot grant server-recognized cosmetics or force other players to see unsupported outfits; those appearances require Fortnite's own service-side support. XYRONITE will not modify protected game files or inject into the live game process.
-
-## Build target
-
-- Windows 10/11
-- C++20
-- MSVC
-- CMake
-
-## Repository layout
-
-```text
-Vena/
-├── CMakeLists.txt
-├── README.md
-├── .gitignore
-├── data/
-│   └── cosmetics.json
-└── src/
-    └── main.cpp
-```
+The built-in catalogue currently contains **demo placeholders**, not a complete or official Fortnite cosmetics feed. A catalogue import/feed and richer visual previews are future work.
 
 ## Build
 
-Open an x64 Native Tools Command Prompt for Visual Studio:
+Requirements: Windows 10/11, Visual Studio 2022 C++ workload, and CMake.
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
-The first commit establishes the project identity and a minimal native launcher shell. Features will be added in small, buildable increments.
+The CI workflow runs the same configure/build steps and checks that `build/Release/XYRONITE.exe` exists and is a plausible executable size.
+
+## Fortnite integration boundary
+
+XYRONITE currently manages local catalogue data and local presets only. It does not unlock cosmetics on Epic accounts, alter Fortnite's servers, modify protected game files, or inject into the live game process. Only Fortnite's own services can grant server-recognized cosmetics and synchronize appearances to other players.
+
+## Repository layout
+
+```text
+Vena/
+├── .github/workflows/windows-build.yml
+├── CMakeLists.txt
+├── README.md
+├── data/cosmetics.json
+└── src/
+    ├── app.rc
+    └── main.cpp
+```

@@ -97,6 +97,25 @@ void RemoveSelected() {
     RefreshOutfit();
     Status(L"Removed from your local preview.");
 }
+void LoadSavedCatalogue() {
+    const auto file = DataDirectory() / L"catalogue.csv";
+    std::wifstream in(file);
+    if (!in) return;
+    std::wstring line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line.rfind(L"category,", 0) == 0) continue;
+        const size_t comma = line.find(L',');
+        if (comma == std::wstring::npos) continue;
+        const std::wstring category = line.substr(0, comma);
+        const std::wstring name = line.substr(comma + 1);
+        if (name.empty() || (category != L"Outfit" && category != L"Back Bling" &&
+            category != L"Pickaxe" && category != L"Emote")) continue;
+        const bool duplicate = std::any_of(g_catalog.begin(), g_catalog.end(), [&](const Item& item) {
+            return item.category == category && item.name == name;
+        });
+        if (!duplicate) g_catalog.push_back({category, name});
+    }
+}
 void ImportCatalogue() {
     wchar_t path[MAX_PATH]{};
     OPENFILENAMEW dialog{};
@@ -127,6 +146,9 @@ void ImportCatalogue() {
     }
     if (imported.empty()) { Status(L"No new valid entries found. CSV columns: category,name"); return; }
     g_catalog.insert(g_catalog.end(), imported.begin(), imported.end());
+    std::error_code copyError;
+    std::filesystem::copy_file(path, DataDirectory() / L"catalogue.csv",
+        std::filesystem::copy_options::overwrite_existing, copyError);
     RefreshCatalog();
     Status(std::to_wstring(imported.size()) + L" catalogue entries imported.");
 }
@@ -213,6 +235,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         SendMessageW(g_searchEdit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search category or item..."));
         g_catalogBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 30, 170, 320, 186, kCatalog);
         g_outfitBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 380, 136, 330, 220, kOutfit);
+        LoadSavedCatalogue();
         RefreshCatalog();
         MakeControl(window, L"BUTTON", L"Import CSV", BS_PUSHBUTTON, 190, 372, 120, 38, kImport);
         MakeControl(window, L"BUTTON", L"Add to outfit  →", BS_PUSHBUTTON, 30, 372, 150, 38, kAdd);

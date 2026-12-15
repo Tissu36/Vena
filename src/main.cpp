@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 #include <filesystem>
 #include <fstream>
@@ -12,7 +13,7 @@
 namespace {
 constexpr wchar_t kClassName[] = L"XYRONITE.MainWindow";
 constexpr wchar_t kTitle[] = L"XYRONITE";
-enum : int { kCatalog = 100, kOutfit = 101, kName = 102, kAdd = 103, kRemove = 104, kSave = 105, kLoad = 106, kLaunch = 107, kStatus = 108, kSearch = 109 };
+enum : int { kCatalog = 100, kOutfit = 101, kName = 102, kAdd = 103, kRemove = 104, kSave = 105, kLoad = 106, kLaunch = 107, kStatus = 108, kSearch = 109, kImport = 110 };
 
 
 struct Item { std::wstring category; std::wstring name; };
@@ -96,6 +97,39 @@ void RemoveSelected() {
     RefreshOutfit();
     Status(L"Removed from your local preview.");
 }
+void ImportCatalogue() {
+    wchar_t path[MAX_PATH]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = GetActiveWindow();
+    dialog.lpstrFilter = L"CSV catalogue (*.csv)\\0*.csv\\0All files (*.*)\\0*.*\\0";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = MAX_PATH;
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (!GetOpenFileNameW(&dialog)) return;
+    std::wifstream in(path);
+    if (!in) { Status(L"Could not open that catalogue file."); return; }
+    std::vector<Item> imported;
+    std::wstring line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line.rfind(L"category,", 0) == 0) continue;
+        const size_t comma = line.find(L',');
+        if (comma == std::wstring::npos) continue;
+        std::wstring category = line.substr(0, comma);
+        std::wstring name = line.substr(comma + 1);
+        if (category.empty() || name.empty()) continue;
+        if (category != L"Outfit" && category != L"Back Bling" &&
+            category != L"Pickaxe" && category != L"Emote") continue;
+        const bool duplicate = std::any_of(g_catalog.begin(), g_catalog.end(), [&](const Item& item) {
+            return item.category == category && item.name == name;
+        });
+        if (!duplicate) imported.push_back({category, name});
+    }
+    if (imported.empty()) { Status(L"No new valid entries found. CSV columns: category,name"); return; }
+    g_catalog.insert(g_catalog.end(), imported.begin(), imported.end());
+    RefreshCatalog();
+    Status(std::to_wstring(imported.size()) + L" catalogue entries imported.");
+}
 void SavePreset() {
     wchar_t name[128]{};
     GetWindowTextW(g_nameEdit, name, 128);
@@ -170,19 +204,20 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         g_catalogBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 30, 170, 320, 186, kCatalog);
         g_outfitBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 380, 136, 330, 220, kOutfit);
         RefreshCatalog();
+        MakeControl(window, L"BUTTON", L"Import CSV", BS_PUSHBUTTON, 190, 372, 120, 38, kImport);
         MakeControl(window, L"BUTTON", L"Add to outfit  →", BS_PUSHBUTTON, 30, 372, 150, 38, kAdd);
         MakeControl(window, L"BUTTON", L"Remove selected", BS_PUSHBUTTON, 380, 372, 155, 38, kRemove);
         MakeControl(window, L"STATIC", L"PRESET NAME", 0, 30, 438, 130, 24, 5);
         g_nameEdit = MakeControl(window, L"EDIT", L"My outfit", WS_BORDER | ES_AUTOHSCROLL, 30, 465, 270, 36, kName);
         MakeControl(window, L"BUTTON", L"Save preset", BS_PUSHBUTTON, 315, 465, 125, 36, kSave);
         MakeControl(window, L"BUTTON", L"Load preset", BS_PUSHBUTTON, 450, 465, 125, 36, kLoad);
-        g_status = MakeControl(window, L"STATIC", L"Ready. Demo entries are placeholders, not official Fortnite entitlements.", 0, 30, 525, 700, 30, kStatus);
+        g_status = MakeControl(window, L"STATIC", L"Ready. Import a CSV with columns category,name to add your own catalogue.", 0, 30, 525, 700, 30, kStatus);
         return 0;
     }
     case WM_COMMAND:
         if (LOWORD(wParam) == kSearch && HIWORD(wParam) == EN_CHANGE) { RefreshCatalog(); return 0; }
         switch (LOWORD(wParam)) {
-        case kAdd: AddSelected(); return 0;
+        case kAdd: AddSelected(); return 0;\n        case kImport: ImportCatalogue(); return 0;
         case kRemove: RemoveSelected(); return 0;
         case kSave: SavePreset(); return 0;
         case kLoad: LoadPreset(); return 0;

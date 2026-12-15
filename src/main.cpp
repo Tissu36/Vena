@@ -1,149 +1,185 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <shlobj.h>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
+#include <algorithm>
+#include <sstream>
 
 namespace {
-constexpr wchar_t kWindowClass[] = L"XYRONITE.MainWindow";
-constexpr wchar_t kWindowTitle[] = L"XYRONITE";
-constexpr int kTitleId = 1001;
-constexpr int kStatusId = 1002;
-constexpr int kLockerId = 1003;
-constexpr int kPresetsId = 1004;
+constexpr wchar_t kClassName[] = L"XYRONITE.MainWindow";
+constexpr wchar_t kTitle[] = L"XYRONITE";
+enum : int { kCatalog = 100, kOutfit = 101, kName = 102, kAdd = 103, kRemove = 104, kSave = 105, kLoad = 106, kLaunch = 107, kStatus = 108 };
 
-HFONT g_uiFont = nullptr;
+struct Item { std::wstring category; std::wstring name; };
+std::vector<Item> g_catalog = {
+    {L"Outfit", L"Demo Outfit — Vanguard"},
+    {L"Back Bling", L"Demo Back Bling — Signal Pack"},
+    {L"Pickaxe", L"Demo Pickaxe — Pulse Tool"},
+    {L"Emote", L"Demo Emote — Victory Move"}
+};
+std::vector<int> g_selected;
+HWND g_catalogBox{}, g_outfitBox{}, g_nameEdit{}, g_status{};
+HFONT g_font{};
 
-void SetFont(HWND control) {
-    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_uiFont), TRUE);
+std::filesystem::path DataDirectory() {
+    PWSTR raw = nullptr;
+    std::filesystem::path path;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &raw)) && raw) {
+        path = std::filesystem::path(raw) / L"XYRONITE";
+        CoTaskMemFree(raw);
+        std::error_code ec;
+        std::filesystem::create_directories(path, ec);
+    }
+    return path;
 }
+std::filesystem::path PresetFile() { return DataDirectory() / L"presets.txt"; }
 
+void Status(const std::wstring& text) { if (g_status) SetWindowTextW(g_status, text.c_str()); }
+void RefreshOutfit() {
+    SendMessageW(g_outfitBox, LB_RESETCONTENT, 0, 0);
+    for (int index : g_selected) {
+        if (index >= 0 && index < static_cast<int>(g_catalog.size()))
+            SendMessageW(g_outfitBox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(g_catalog[index].name.c_str()));
+    }
+}
+void SetFont(HWND control) { SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE); }
+HWND MakeControl(HWND parent, const wchar_t* klass, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
+    HWND control = CreateWindowExW(0, klass, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
+        parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+    SetFont(control);
+    return control;
+}
+void AddSelected() {
+    const LRESULT selected = SendMessageW(g_catalogBox, LB_GETCURSEL, 0, 0);
+    if (selected == LB_ERR) { Status(L"Select an item in the library first."); return; }
+    const int index = static_cast<int>(selected);
+    for (int existing : g_selected) {
+        if (g_catalog[index].category == g_catalog[existing].category) {
+            g_selected.erase(std::remove_if(g_selected.begin(), g_selected.end(), [&](int i) {
+                return g_catalog[i].category == g_catalog[index].category;
+            }), g_selected.end());
+            break;
+        }
+    }
+    g_selected.push_back(index);
+    RefreshOutfit();
+    Status(L"Added to your local preview.");
+}
+void RemoveSelected() {
+    const LRESULT selected = SendMessageW(g_outfitBox, LB_GETCURSEL, 0, 0);
+    if (selected == LB_ERR) { Status(L"Select an equipped item to remove."); return; }
+    g_selected.erase(g_selected.begin() + selected);
+    RefreshOutfit();
+    Status(L"Removed from your local preview.");
+}
+void SavePreset() {
+    wchar_t name[128]{};
+    GetWindowTextW(g_nameEdit, name, 128);
+    if (!name[0]) { Status(L"Enter a preset name before saving."); return; }
+    const auto file = PresetFile();
+    if (file.empty()) { Status(L"Could not access Local AppData."); return; }
+    std::wofstream out(file, std::ios::app);
+    if (!out) { Status(L"Could not write the preset file."); return; }
+    out << L"P\t" << name << L"\n";
+    for (int index : g_selected) out << L"I\t" << index << L"\n";
+    out << L"E\n";
+    Status(L"Preset saved on this PC.");
+}
+void LoadPreset() {
+    const auto file = PresetFile();
+    std::wifstream in(file);
+    if (!in) { Status(L"No saved presets found on this PC yet."); return; }
+    std::wstring line, requested;
+    wchar_t name[128]{};
+    GetWindowTextW(g_nameEdit, name, 128);
+    requested = name;
+    bool found = false, inside = false;
+    std::vector<int> candidate;
+    while (std::getline(in, line)) {
+        if (line.rfind(L"P\t", 0) == 0) {
+            if (inside && found) break;
+            candidate.clear();
+            inside = true;
+            found = line.substr(2) == requested;
+        } else if (inside && found && line.rfind(L"I\t", 0) == 0) {
+            try {
+                int index = std::stoi(line.substr(2));
+                if (index >= 0 && index < static_cast<int>(g_catalog.size())) candidate.push_back(index);
+            } catch (...) {}
+        } else if (inside && line == L"E" && found) break;
+    }
+    if (!found) { Status(L"Preset name not found. Enter its exact name."); return; }
+    g_selected = std::move(candidate);
+    RefreshOutfit();
+    Status(L"Preset loaded into your local preview.");
+}
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_CREATE: {
-        g_uiFont = CreateFontW(
-            -18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI"
-        );
-
-        HWND title = CreateWindowExW(
-            0, L"STATIC", L"XYRONITE",
-            WS_CHILD | WS_VISIBLE,
-            32, 28, 420, 44,
-            window, reinterpret_cast<HMENU>(kTitleId),
-            GetModuleHandleW(nullptr), nullptr
-        );
-        SetFont(title);
-
-        HWND subtitle = CreateWindowExW(
-            0, L"STATIC",
-            L"Cosmetic library  /  Outfit presets  /  Launcher",
-            WS_CHILD | WS_VISIBLE,
-            34, 76, 560, 28,
-            window, nullptr, GetModuleHandleW(nullptr), nullptr
-        );
-        SetFont(subtitle);
-
-        HWND locker = CreateWindowExW(
-            0, L"BUTTON", L"Open cosmetic library",
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            34, 132, 220, 42,
-            window, reinterpret_cast<HMENU>(kLockerId),
-            GetModuleHandleW(nullptr), nullptr
-        );
-        SetFont(locker);
-
-        HWND presets = CreateWindowExW(
-            0, L"BUTTON", L"Manage presets",
-            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            270, 132, 180, 42,
-            window, reinterpret_cast<HMENU>(kPresetsId),
-            GetModuleHandleW(nullptr), nullptr
-        );
-        SetFont(presets);
-
-        HWND status = CreateWindowExW(
-            0, L"STATIC",
-            L"Foundation build 0.1.0  |  Catalogue and preset modules are next.",
-            WS_CHILD | WS_VISIBLE,
-            34, 206, 650, 28,
-            window, reinterpret_cast<HMENU>(kStatusId),
-            GetModuleHandleW(nullptr), nullptr
-        );
-        SetFont(status);
+        g_font = CreateFontW(-17, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        MakeControl(window, L"STATIC", L"XYRONITE", 0, 28, 20, 400, 42, 1);
+        MakeControl(window, L"STATIC", L"LOCAL COSMETIC LIBRARY  /  OUTFIT PRESETS", 0, 30, 61, 520, 25, 2);
+        MakeControl(window, L"STATIC", L"LIBRARY", 0, 30, 108, 300, 24, 3);
+        MakeControl(window, L"STATIC", L"YOUR OUTFIT PREVIEW", 0, 380, 108, 330, 24, 4);
+        g_catalogBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 30, 136, 320, 220, kCatalog);
+        g_outfitBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 380, 136, 330, 220, kOutfit);
+        for (const auto& item : g_catalog) {
+            const std::wstring label = item.category + L"  |  " + item.name;
+            SendMessageW(g_catalogBox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        MakeControl(window, L"BUTTON", L"Add to outfit  →", BS_PUSHBUTTON, 30, 372, 150, 38, kAdd);
+        MakeControl(window, L"BUTTON", L"Remove selected", BS_PUSHBUTTON, 380, 372, 155, 38, kRemove);
+        MakeControl(window, L"STATIC", L"PRESET NAME", 0, 30, 438, 130, 24, 5);
+        g_nameEdit = MakeControl(window, L"EDIT", L"My outfit", WS_BORDER | ES_AUTOHSCROLL, 30, 465, 270, 36, kName);
+        MakeControl(window, L"BUTTON", L"Save preset", BS_PUSHBUTTON, 315, 465, 125, 36, kSave);
+        MakeControl(window, L"BUTTON", L"Load preset", BS_PUSHBUTTON, 450, 465, 125, 36, kLoad);
+        g_status = MakeControl(window, L"STATIC", L"Ready. Demo entries are placeholders, not official Fortnite entitlements.", 0, 30, 525, 700, 30, kStatus);
         return 0;
     }
-
     case WM_COMMAND:
         switch (LOWORD(wParam)) {
-        case kLockerId:
-            MessageBoxW(
-                window,
-                L"The cosmetic library module is not connected yet.",
-                L"XYRONITE",
-                MB_OK | MB_ICONINFORMATION
-            );
-            return 0;
-        case kPresetsId:
-            MessageBoxW(
-                window,
-                L"The local preset manager is the next module to implement.",
-                L"XYRONITE",
-                MB_OK | MB_ICONINFORMATION
-            );
+        case kAdd: AddSelected(); return 0;
+        case kRemove: RemoveSelected(); return 0;
+        case kSave: SavePreset(); return 0;
+        case kLoad: LoadPreset(); return 0;
+        case kLaunch:
+            Status(L"Fortnite launch integration is not configured. Use the official Epic launcher.");
             return 0;
         }
         break;
-
     case WM_DESTROY:
-        if (g_uiFont) {
-            DeleteObject(g_uiFont);
-            g_uiFont = nullptr;
-        }
+        if (g_font) DeleteObject(g_font);
         PostQuitMessage(0);
         return 0;
     }
-
     return DefWindowProcW(window, message, wParam, lParam);
 }
-} // namespace
+}
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
-    INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_STANDARD_CLASSES };
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
-
-    WNDCLASSEXW windowClass{};
-    windowClass.cbSize = sizeof(windowClass);
-    windowClass.lpfnWndProc = WindowProc;
-    windowClass.hInstance = instance;
-    windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
-    windowClass.lpszClassName = kWindowClass;
-
-    if (!RegisterClassExW(&windowClass)) {
-        MessageBoxW(nullptr, L"Could not register the XYRONITE window class.", kWindowTitle, MB_OK | MB_ICONERROR);
-        return 1;
-    }
-
-    HWND window = CreateWindowExW(
-        0, kWindowClass, kWindowTitle,
-        WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 760, 360,
-        nullptr, nullptr, instance, nullptr
-    );
-
-    if (!window) {
-        MessageBoxW(nullptr, L"Could not create the XYRONITE window.", kWindowTitle, MB_OK | MB_ICONERROR);
-        return 1;
-    }
-
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = kClassName;
+    if (!RegisterClassExW(&wc)) return 1;
+    HWND window = CreateWindowExW(0, kClassName, kTitle, WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 780, 640, nullptr, nullptr, instance, nullptr);
+    if (!window) return 1;
     ShowWindow(window, showCommand);
     UpdateWindow(window);
-
-    MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
-
-    return static_cast<int>(message.wParam);
+    return static_cast<int>(msg.wParam);
 }

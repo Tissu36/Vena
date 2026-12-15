@@ -159,7 +159,7 @@ void SavePreset() {
     }
     out << L"P\t" << name << L"\n";
     for (int index : g_selected)
-        out << L"I\\t" << g_catalog[index].category << L"\\t" << g_catalog[index].name << L"\\n";
+        out << L"I\t << g_catalog[index].category << L"\t << g_catalog[index].name << L"\n;
     out << L"E\n";
     Status(L"Preset saved. Existing preset with this name was replaced.");
 }
@@ -180,10 +180,19 @@ void LoadPreset() {
             inside = true;
             found = line.substr(2) == requested;
         } else if (inside && found && line.rfind(L"I\t", 0) == 0) {
-            try {
-                int index = std::stoi(line.substr(2));
-                if (index >= 0 && index < static_cast<int>(g_catalog.size())) candidate.push_back(index);
-            } catch (...) {}
+            const size_t split = line.find(L'\t', 2);
+            if (split != std::wstring::npos) {
+                const std::wstring category = line.substr(2, split - 2);
+                const std::wstring itemName = line.substr(split + 1);
+                for (int i = 0; i < static_cast<int>(g_catalog.size()); ++i)
+                    if (g_catalog[i].category == category && g_catalog[i].name == itemName)
+                        candidate.push_back(i);
+            } else {
+                try {
+                    int index = std::stoi(line.substr(2));
+                    if (index >= 0 && index < static_cast<int>(g_catalog.size())) candidate.push_back(index);
+                } catch (...) {}
+            }
         } else if (inside && line == L"E" && found) break;
     }
     if (!found) { Status(L"Preset name not found. Enter its exact name."); return; }
@@ -218,7 +227,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_COMMAND:
         if (LOWORD(wParam) == kSearch && HIWORD(wParam) == EN_CHANGE) { RefreshCatalog(); return 0; }
         switch (LOWORD(wParam)) {
-        case kAdd: AddSelected(); return 0;\n        case kImport: ImportCatalogue(); return 0;
+        case kAdd: AddSelected(); return 0;
+        case kImport: ImportCatalogue(); return 0;
         case kRemove: RemoveSelected(); return 0;
         case kSave: SavePreset(); return 0;
         case kLoad: LoadPreset(); return 0;

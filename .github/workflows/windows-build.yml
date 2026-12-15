@@ -17,6 +17,14 @@ jobs:
         run: cmake -S . -B build -A x64
       - name: Compile Release
         run: cmake --build build --config Release
+      - name: Smoke-check executable
+        shell: pwsh
+        run: |
+          $exe = "build/Release/XYRONITE.exe"
+          if (!(Test-Path $exe)) { throw "XYRONITE.exe was not produced" }
+          $file = Get-Item $exe
+          if ($file.Length -lt 10000) { throw "Executable is unexpectedly small" }
+          Write-Host "Built $($file.Name) ($($file.Length) bytes)"
       - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:

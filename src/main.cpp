@@ -158,7 +158,8 @@ void SavePreset() {
         for (const auto& line : block) out << line << L"\n";
     }
     out << L"P\t" << name << L"\n";
-    for (int index : g_selected) out << L"I\t" << index << L"\n";
+    for (int index : g_selected)
+        out << L"I\\t" << g_catalog[index].category << L"\\t" << g_catalog[index].name << L"\\n";
     out << L"E\n";
     Status(L"Preset saved. Existing preset with this name was replaced.");
 }

@@ -7,11 +7,13 @@
 #include <vector>
 #include <algorithm>
 #include <sstream>
+#include <cwctype>
 
 namespace {
 constexpr wchar_t kClassName[] = L"XYRONITE.MainWindow";
 constexpr wchar_t kTitle[] = L"XYRONITE";
-enum : int { kCatalog = 100, kOutfit = 101, kName = 102, kAdd = 103, kRemove = 104, kSave = 105, kLoad = 106, kLaunch = 107, kStatus = 108 };
+enum : int { kCatalog = 100, kOutfit = 101, kName = 102, kAdd = 103, kRemove = 104, kSave = 105, kLoad = 106, kLaunch = 107, kStatus = 108, kSearch = 109 };
+
 
 struct Item { std::wstring category; std::wstring name; };
 std::vector<Item> g_catalog = {
@@ -21,7 +23,8 @@ std::vector<Item> g_catalog = {
     {L"Emote", L"Demo Emote — Victory Move"}
 };
 std::vector<int> g_selected;
-HWND g_catalogBox{}, g_outfitBox{}, g_nameEdit{}, g_status{};
+HWND g_catalogBox{}, g_outfitBox{}, g_nameEdit{}, g_searchEdit{}, g_status{};
+std::vector<int> g_visibleIndices;
 HFONT g_font{};
 
 std::filesystem::path DataDirectory() {
@@ -45,6 +48,23 @@ void RefreshOutfit() {
             SendMessageW(g_outfitBox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(g_catalog[index].name.c_str()));
     }
 }
+void RefreshCatalog() {
+    if (!g_catalogBox) return;
+    wchar_t query[128]{};
+    if (g_searchEdit) GetWindowTextW(g_searchEdit, query, 128);
+    std::wstring needle(query);
+    std::transform(needle.begin(), needle.end(), needle.begin(), towlower);
+    g_visibleIndices.clear();
+    SendMessageW(g_catalogBox, LB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < static_cast<int>(g_catalog.size()); ++i) {
+        std::wstring haystack = g_catalog[i].category + L" " + g_catalog[i].name;
+        std::transform(haystack.begin(), haystack.end(), haystack.begin(), towlower);
+        if (!needle.empty() && haystack.find(needle) == std::wstring::npos) continue;
+        const std::wstring label = g_catalog[i].category + L"  |  " + g_catalog[i].name;
+        SendMessageW(g_catalogBox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        g_visibleIndices.push_back(i);
+    }
+}
 void SetFont(HWND control) { SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(g_font), TRUE); }
 HWND MakeControl(HWND parent, const wchar_t* klass, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
     HWND control = CreateWindowExW(0, klass, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
@@ -55,7 +75,8 @@ HWND MakeControl(HWND parent, const wchar_t* klass, const wchar_t* text, DWORD s
 void AddSelected() {
     const LRESULT selected = SendMessageW(g_catalogBox, LB_GETCURSEL, 0, 0);
     if (selected == LB_ERR) { Status(L"Select an item in the library first."); return; }
-    const int index = static_cast<int>(selected);
+    if (selected < 0 || selected >= static_cast<LRESULT>(g_visibleIndices.size())) return;
+    const int index = g_visibleIndices[static_cast<size_t>(selected)];
     for (int existing : g_selected) {
         if (g_catalog[index].category == g_catalog[existing].category) {
             g_selected.erase(std::remove_if(g_selected.begin(), g_selected.end(), [&](int i) {
@@ -81,12 +102,31 @@ void SavePreset() {
     if (!name[0]) { Status(L"Enter a preset name before saving."); return; }
     const auto file = PresetFile();
     if (file.empty()) { Status(L"Could not access Local AppData."); return; }
-    std::wofstream out(file, std::ios::app);
+    std::vector<std::vector<std::wstring>> blocks;
+    {
+        std::wifstream in(file);
+        std::vector<std::wstring> current;
+        std::wstring line;
+        while (in && std::getline(in, line)) {
+            if (line.rfind(L"P\t", 0) == 0 && !current.empty()) {
+                blocks.push_back(std::move(current));
+                current.clear();
+            }
+            current.push_back(line);
+            if (line == L"E") { blocks.push_back(std::move(current)); current.clear(); }
+        }
+        if (!current.empty()) blocks.push_back(std::move(current));
+    }
+    std::wofstream out(file, std::ios::trunc);
     if (!out) { Status(L"Could not write the preset file."); return; }
+    for (const auto& block : blocks) {
+        if (!block.empty() && block.front() == L"P\t" + std::wstring(name)) continue;
+        for (const auto& line : block) out << line << L"\n";
+    }
     out << L"P\t" << name << L"\n";
     for (int index : g_selected) out << L"I\t" << index << L"\n";
     out << L"E\n";
-    Status(L"Preset saved on this PC.");
+    Status(L"Preset saved. Existing preset with this name was replaced.");
 }
 void LoadPreset() {
     const auto file = PresetFile();
@@ -125,12 +165,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         MakeControl(window, L"STATIC", L"LOCAL COSMETIC LIBRARY  /  OUTFIT PRESETS", 0, 30, 61, 520, 25, 2);
         MakeControl(window, L"STATIC", L"LIBRARY", 0, 30, 108, 300, 24, 3);
         MakeControl(window, L"STATIC", L"YOUR OUTFIT PREVIEW", 0, 380, 108, 330, 24, 4);
-        g_catalogBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 30, 136, 320, 220, kCatalog);
+        g_searchEdit = MakeControl(window, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 30, 132, 320, 30, kSearch);
+        SendMessageW(g_searchEdit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search category or item..."));
+        g_catalogBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 30, 170, 320, 186, kCatalog);
         g_outfitBox = MakeControl(window, L"LISTBOX", L"", LBS_NOTIFY | WS_BORDER | WS_VSCROLL, 380, 136, 330, 220, kOutfit);
-        for (const auto& item : g_catalog) {
-            const std::wstring label = item.category + L"  |  " + item.name;
-            SendMessageW(g_catalogBox, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
-        }
+        RefreshCatalog();
         MakeControl(window, L"BUTTON", L"Add to outfit  →", BS_PUSHBUTTON, 30, 372, 150, 38, kAdd);
         MakeControl(window, L"BUTTON", L"Remove selected", BS_PUSHBUTTON, 380, 372, 155, 38, kRemove);
         MakeControl(window, L"STATIC", L"PRESET NAME", 0, 30, 438, 130, 24, 5);
@@ -141,6 +180,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         return 0;
     }
     case WM_COMMAND:
+        if (LOWORD(wParam) == kSearch && HIWORD(wParam) == EN_CHANGE) { RefreshCatalog(); return 0; }
         switch (LOWORD(wParam)) {
         case kAdd: AddSelected(); return 0;
         case kRemove: RemoveSelected(); return 0;

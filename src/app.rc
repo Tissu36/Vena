@@ -17,13 +17,13 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "XYRONITE Project\\0"
-            VALUE "FileDescription", "XYRONITE Windows Launcher\\0"
-            VALUE "FileVersion", "0.1.0.0\\0"
-            VALUE "InternalName", "XYRONITE\\0"
-            VALUE "OriginalFilename", "XYRONITE.exe\\0"
-            VALUE "ProductName", "XYRONITE\\0"
-            VALUE "ProductVersion", "0.1.0.0\\0"
+            VALUE "CompanyName", "XYRONITE Project\0"
+            VALUE "FileDescription", "XYRONITE Windows Launcher\0"
+            VALUE "FileVersion", "0.1.0.0\0"
+            VALUE "InternalName", "XYRONITE\0"
+            VALUE "OriginalFilename", "XYRONITE.exe\0"
+            VALUE "ProductName", "XYRONITE\0"
+            VALUE "ProductVersion", "0.1.0.0\0"
         END
     END
     BLOCK "VarFileInfo"
